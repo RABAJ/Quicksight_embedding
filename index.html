@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>QuickSight Dashboard with City Filter</title>
+  <script src="https://unpkg.com/amazon-quicksight-embedding-sdk@2.10.1/dist/quicksight-embedding-js-sdk.min.js"></script>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 20px;
+      background-color: #f5f5f5;
+    }
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      background: white;
+      padding: 20px;
+      border-radius: 8px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+    }
+    h1 {
+      color: #333;
+      text-align: center;
+      margin-bottom: 30px;
+    }
+    .controls {
+      margin-bottom: 20px;
+      padding: 15px;
+      background-color: #f8f9fa;
+      border-radius: 5px;
+      border: 1px solid #e9ecef;
+    }
+    .filter-section {
+      margin-bottom: 15px;
+    }
+    label {
+      display: block;
+      margin-bottom: 5px;
+      font-weight: bold;
+      color: #555;
+    }
+    input[type="text"] {
+      width: 100%;
+      padding: 8px 12px;
+      border: 1px solid #ddd;
+      border-radius: 4px;
+      font-size: 14px;
+    }
+    button {
+      background-color: #007bff;
+      color: white;
+      padding: 10px 20px;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 14px;
+      margin-right: 10px;
+    }
+    button:hover {
+      background-color: #0056b3;
+    }
+    button:disabled {
+      background-color: #6c757d;
+      cursor: not-allowed;
+    }
+    #qs-container {
+      width: 100%;
+      height: 700px;
+      border: 1px solid #ddd;
+      border-radius: 4px;
+    }
+    .status {
+      margin-top: 10px;
+      padding: 10px;
+      border-radius: 4px;
+      display: none;
+    }
+    .status.success {
+      background-color: #d4edda;
+      color: #155724;
+      border: 1px solid #c3e6cb;
+    }
+    .status.error {
+      background-color: #f8d7da;
+      color: #721c24;
+      border: 1px solid #f5c6cb;
+    }
+    .loading {
+      text-align: center;
+      padding: 20px;
+      color: #666;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>🏙️ QuickSight Dashboard - City Filter Control</h1>
+    
+    <div class="controls">
+      <div class="filter-section">
+        <label for="cityInput">Enter City Names (comma-separated):</label>
+        <input type="text" id="cityInput" placeholder="e.g., New York, Los Angeles, Chicago, Houston" value="New York, Los Angeles, Chicago">
+      </div>
+      
+      <button id="applyFilterBtn" disabled>Apply City Filter</button>
+      <!-- <button id="clearFilterBtn" disabled>Clear All Filters</button>
+      <button id="detectFiltersBtn">Detect Filters</button>
+      <button id="refreshBtn">Refresh Dashboard</button> -->
+    </div>
+
+    <div id="status" class="status"></div>
+    
+    <div id="qs-container">
+      <div class="loading">🔄 Loading QuickSight Dashboard...</div>
+    </div>
+  </div>
+
+  <script type="text/javascript">
+    let embeddedDashboard = null;
+    let currentSheetId = null;
+    let cityFilterGroup = null;
+
+    // Show status message
+    function showStatus(message, type = 'success') {
+      const statusDiv = document.getElementById('status');
+      statusDiv.textContent = message;
+      statusDiv.className = `status ${type}`;
+      statusDiv.style.display = 'block';
+      
+      setTimeout(() => {
+        statusDiv.style.display = 'none';
+      }, 5000);
+    }
+
+    // Initialize the dashboard
+    async function initializeDashboard() {
+      try {
+        showStatus('🔄 Fetching embed URL from backend...', 'success');
+        
+        // Fetch embed URL from your backend
+        const resp = await fetch('http://localhost:8080/get-embed-url');
+        const data = await resp.json();
+
+        if (!data.embedUrl) {
+          throw new Error('No embed URL returned from backend');
+        }
+
+        showStatus('✅ Embed URL received, loading dashboard...', 'success');
+
+        const { createEmbeddingContext } = QuickSightEmbedding;
+        const embeddingContext = await createEmbeddingContext();
+
+        // Embed the dashboard
+        embeddedDashboard = await embeddingContext.embedDashboard({
+          url: data.embedUrl,
+          container: '#qs-container',
+          height: '700px',
+          width: '100%'
+        });
+
+        showStatus('✅ Dashboard loaded successfully!', 'success');
+
+        // Wait a bit for dashboard to fully load, then get filter groups
+        setTimeout(async () => {
+          await loadFilterGroups();
+          
+          // Enable buttons
+          document.getElementById('applyFilterBtn').disabled = false;
+          // document.getElementById('clearFilterBtn').disabled = false;
+        }, 3000); // Wait 3 seconds for dashboard to fully load
+
+      } catch (err) {
+        console.error('Error initializing dashboard:', err);
+        showStatus(`❌ Error: ${err.message}`, 'error');
+      }
+    }
+
+    // Load filter groups and find city_name filter
+    async function loadFilterGroups() {
+      try {
+        currentSheetId = await embeddedDashboard.getSelectedSheetId();
+        const filterGroups = await embeddedDashboard.getFilterGroupsForSheet(currentSheetId);
+
+        console.log('Available filter groups:', filterGroups);
+        
+        // Debug: Log all filter details
+        filterGroups.forEach((group, index) => {
+          console.log(`Filter Group ${index}:`, {
+            FilterGroupId: group.FilterGroupId,
+            Filters: group.Filters?.map(filter => ({
+              FilterId: filter.FilterId,
+              Column: filter.CategoryFilter?.Column,
+              ColumnType: typeof filter.CategoryFilter?.Column,
+              FilterType: Object.keys(filter)[0],
+              FullFilter: filter
+            }))
+          });
+        });
+
+        // Find the city_name filter group - try multiple approaches
+        cityFilterGroup = null;
+        
+        // Approach 1: Look for exact column name matches
+        for (const group of filterGroups) {
+          if (group.Filters && group.Filters.length > 0) {
+            for (const filter of group.Filters) {
+              if (filter.CategoryFilter && filter.CategoryFilter.Column) {
+                // Handle different column data types
+                let columnName = '';
+                if (typeof filter.CategoryFilter.Column === 'string') {
+                  columnName = filter.CategoryFilter.Column.toLowerCase();
+                } else if (filter.CategoryFilter.Column.ColumnName) {
+                  columnName = filter.CategoryFilter.Column.ColumnName.toLowerCase();
+                } else if (filter.CategoryFilter.Column.Name) {
+                  columnName = filter.CategoryFilter.Column.Name.toLowerCase();
+                } else {
+                  console.log('Unknown column structure:', filter.CategoryFilter.Column);
+                  continue;
+                }
+                
+                if (columnName === 'city_name' || columnName === 'city' || 
+                    columnName.includes('city_name') || columnName.includes('city')) {
+                  cityFilterGroup = group;
+                  console.log('Found city filter group (exact match):', cityFilterGroup);
+                  break;
+                }
+              }
+            }
+          }
+          if (cityFilterGroup) break;
+        }
+
+        // Approach 2: If no exact match, try to find any filter with a column that might be city-related
+        if (!cityFilterGroup && filterGroups.length > 0) {
+          for (const group of filterGroups) {
+            if (group.Filters && group.Filters.length > 0) {
+              for (const filter of group.Filters) {
+                if (filter.CategoryFilter && filter.CategoryFilter.Column) {
+                  // Try to extract column name from any structure
+                  let columnName = '';
+                  try {
+                    if (typeof filter.CategoryFilter.Column === 'string') {
+                      columnName = filter.CategoryFilter.Column.toLowerCase();
+                    } else if (filter.CategoryFilter.Column.ColumnName) {
+                      columnName = filter.CategoryFilter.Column.ColumnName.toLowerCase();
+                    } else if (filter.CategoryFilter.Column.Name) {
+                      columnName = filter.CategoryFilter.Column.Name.toLowerCase();
+                    } else if (filter.CategoryFilter.Column.DataSetColumnName) {
+                      columnName = filter.CategoryFilter.Column.DataSetColumnName.toLowerCase();
+                    }
+                    
+                    // If we found any column name, use this filter group
+                    if (columnName) {
+                      cityFilterGroup = group;
+                      console.log('Using filter group with column:', columnName, cityFilterGroup);
+                      break;
+                    }
+                  } catch (err) {
+                    console.log('Error processing column:', err);
+                  }
+                }
+              }
+              if (cityFilterGroup) break;
+            }
+          }
+        }
+        
+        // Approach 3: If still no match, use the first available filter group
+        if (!cityFilterGroup && filterGroups.length > 0) {
+          cityFilterGroup = filterGroups[0];
+          console.log('Using first available filter group as fallback:', cityFilterGroup);
+        }
+
+        if (!cityFilterGroup) {
+          showStatus('⚠️ No filter groups found in dashboard', 'error');
+        } else {
+          showStatus('✅ Filter group detected and ready for updates', 'success');
+        }
+
+      } catch (err) {
+        console.error('Error loading filter groups:', err);
+        showStatus(`❌ Error loading filters: ${err.message}`, 'error');
+      }
+    }
+
+    // Apply city filter
+    async function applyCityFilter() {
+      if (!embeddedDashboard) {
+        showStatus('❌ Dashboard not available', 'error');
+        return;
+      }
+
+      // Try to reload filter groups if not available
+      if (!cityFilterGroup) {
+        showStatus('🔄 Reloading filter groups...', 'success');
+        await loadFilterGroups();
+        
+        if (!cityFilterGroup) {
+          showStatus('❌ No filter groups found. Dashboard may not have filters configured.', 'error');
+          return;
+        }
+      }
+
+      try {
+        const cityInput = document.getElementById('cityInput').value.trim();
+        if (!cityInput) {
+          showStatus('❌ Please enter city names', 'error');
+          return;
+        }
+
+        // Parse city names (comma-separated)
+        const cityValues = cityInput.split(',').map(city => city.trim()).filter(city => city.length > 0);
+        
+        if (cityValues.length === 0) {
+          showStatus('❌ Please enter valid city names', 'error');
+          return;
+        }
+
+        showStatus('🔄 Applying city filter...', 'success');
+
+        // Create updated filter group - preserve original structure but clean configuration
+        const updatedFilterGroup = [
+          {
+            FilterGroupId: cityFilterGroup.FilterGroupId,
+            Status: 'ENABLED',
+            Filters: cityFilterGroup.Filters.map(filter => {
+              if (filter.CategoryFilter) {
+                // Preserve all original properties but update only the configuration
+                const updatedFilter = {
+                  ...filter, // Preserve all original properties
+                  CategoryFilter: {
+                    ...filter.CategoryFilter, // Preserve all original category filter properties
+                    Configuration: {
+                      CustomFilterListConfiguration: {
+                        MatchOperator: 'CONTAINS',
+                        CategoryValues: cityValues,
+                        SelectAllOptions: null,
+                        NullOption: 'NON_NULLS_ONLY'
+                      }
+                    }
+                  }
+                };
+                return updatedFilter;
+              }
+              return filter;
+            }),
+            ScopeConfiguration: cityFilterGroup.ScopeConfiguration,
+            CrossDataset: cityFilterGroup.CrossDataset
+          }
+        ];
+
+        console.log('Sending filter update:', JSON.stringify(updatedFilterGroup, null, 2));
+        
+        try {
+          await embeddedDashboard.updateFilterGroups(updatedFilterGroup);
+          showStatus(`✅ City filter applied successfully! Filtered for: ${cityValues.join(', ')}`, 'success');
+        } catch (updateError) {
+          console.error('Filter update failed, trying alternative approach:', updateError);
+          
+          // Try a simpler approach - use the original filter structure with minimal changes
+          try {
+            const originalFilter = cityFilterGroup.Filters[0];
+            const simpleUpdate = {
+              FilterGroupId: cityFilterGroup.FilterGroupId,
+              Status: 'ENABLED',
+              Filters: [{
+                ...originalFilter, // Preserve all original filter properties
+                CategoryFilter: {
+                  ...originalFilter.CategoryFilter, // Preserve all original category filter properties
+                  Configuration: {
+                    CustomFilterListConfiguration: {
+                      MatchOperator: 'CONTAINS',
+                      CategoryValues: cityValues,
+                      SelectAllOptions: null,
+                      NullOption: 'NON_NULLS_ONLY'
+                    }
+                  }
+                }
+              }],
+              ScopeConfiguration: cityFilterGroup.ScopeConfiguration,
+              CrossDataset: cityFilterGroup.CrossDataset
+            };
+            
+            console.log('Trying simple filter update:', JSON.stringify(simpleUpdate, null, 2));
+            await embeddedDashboard.updateFilterGroups([simpleUpdate]);
+            showStatus(`✅ City filter applied successfully! Filtered for: ${cityValues.join(', ')}`, 'success');
+          } catch (simpleError) {
+            console.error('Simple filter update also failed:', simpleError);
+            throw simpleError;
+          }
+        }
+
+      } catch (err) {
+        console.error('Error applying city filter:', err);
+        showStatus(`❌ Error applying filter: ${err.message}`, 'error');
+      }
+    }
+
+    // Clear all filters
+    async function clearAllFilters() {
+      if (!embeddedDashboard) {
+        showStatus('❌ Dashboard not available', 'error');
+        return;
+      }
+
+      try {
+        showStatus('🔄 Clearing all filters...', 'success');
+        
+        // Get all filter groups and disable them
+        const filterGroups = await embeddedDashboard.getFilterGroupsForSheet(currentSheetId);
+        const disabledFilterGroups = filterGroups.map(group => ({
+          ...group,
+          Status: 'DISABLED'
+        }));
+
+        await embeddedDashboard.updateFilterGroups(disabledFilterGroups);
+        showStatus('✅ All filters cleared successfully!', 'success');
+
+      } catch (err) {
+        console.error('Error clearing filters:', err);
+        showStatus(`❌ Error clearing filters: ${err.message}`, 'error');
+      }
+    }
+
+    // Event listeners
+    document.getElementById('applyFilterBtn').addEventListener('click', applyCityFilter);
+    // document.getElementById('clearFilterBtn').addEventListener('click', clearAllFilters);
+    
+    // document.getElementById('detectFiltersBtn').addEventListener('click', async () => {
+    //   showStatus('🔄 Detecting filters...', 'success');
+    //   await loadFilterGroups();
+    // });
+    
+    // document.getElementById('refreshBtn').addEventListener('click', async () => {
+    //   showStatus('🔄 Refreshing dashboard...', 'success');
+    //   await loadFilterGroups();
+    // });
+
+    // Initialize when page loads
+    document.addEventListener('DOMContentLoaded', initializeDashboard);
+  </script>
+</body>
+</html>

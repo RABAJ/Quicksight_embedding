@@ -1,0 +1,26 @@
+{
+  "name": "quicksight-embed-server-node18",
+  "version": "1.0.0",
+  "description": "Backend server for QuickSight embed URLs - Node.js 18/14 compatible",
+  "main": "server.js",
+  "engines": {
+    "node": ">=14.0.0 <=18.x"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "nodemon server.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "aws-sdk": "^2.1490.0",
+    "cors": "^2.8.5"
+  },
+  "devDependencies": {
+    "nodemon": "^2.0.22"
+  },
+  "keywords": ["quicksight", "aws", "embed", "dashboard", "node18"],
+  "author": "",
+  "license": "MIT"
+}
+
+
